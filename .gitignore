@@ -1,0 +1,41 @@
+# Experiment outputs
+exp_local/
+outputs/
+train_results/
+eval_results/
+
+# Training logs
+wandb/
+tb/
+events.out.tfevents.*
+
+# Model checkpoints and analysis artifacts
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.npz
+
+# Python caches and packaging
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Notebook and editor state
+.ipynb_checkpoints/
+.vscode/
+.idea/
+
+# Local tooling / agent state
+.codex/
+.agents/
