@@ -21,6 +21,9 @@ __pycache__/
 *.py[cod]
 *.so
 *.egg-info/
+metaworld/*.egg-info/
+rrl-dependencies/*.egg-info/
+rrl-dependencies/**/experiment_logs/
 build/
 dist/
 .pytest_cache/
