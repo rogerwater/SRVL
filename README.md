@@ -13,7 +13,7 @@ The repository includes:
 - vendored dependencies for `MetaWorld` and `Adroit` experiments inherited from the broader codebase
 
 <p align="center">
-  <img src="images/srvl.png" width="500" alt="SRVL visual results">
+  <img src="images/srvl.png" width="1000" alt="SRVL visual results">
 </p>
 
 ## Overview
