@@ -153,7 +153,7 @@ If you use this repository in your research, please cite:
 
 This codebase builds on a broader visual RL framework and includes components derived from prior open-source projects, including:
 
-- [DrQ-v2](https://github.com/XuGW-Kevin/DrM)
+- [DrQ-v2](https://github.com/facebookresearch/drqv2)
 - [DrM](https://github.com/XuGW-Kevin/DrM)
 - [MetaWorld](https://github.com/Farama-Foundation/Metaworld)
 - [RRL](https://github.com/facebookresearch/rrl)
