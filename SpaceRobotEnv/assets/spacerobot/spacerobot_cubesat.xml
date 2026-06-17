@@ -1,0 +1,47 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="spacerobot_cubesat">
+    <compiler angle="radian" coordinate="local" eulerseq="xyz" />
+    <option cone="elliptic" gravity="0 0 0" impratio="5" timestep="0.001" tolerance="1e-10" />
+    <default class="main">
+        <joint damping="0" armature="1" />
+        <geom condim="4" solimp="0.99 0.99 0.01" solref="0.01 1" />
+    </default>
+    <include file="../common/visual.xml" />
+    <include file="../common/skybox.xml" />
+    <include file="../common/materials.xml" />
+    <asset>
+        <texture name="cubesat_mtl_texture" type="2d" file="obj/cubesat/cubesat_mtl_texture.png" />
+        <material name="cubesat_mtl_texture_mat" texture="cubesat_mtl_texture" specular="0.5" shininess="0.36" />
+        <mesh name="cubesat_mtl_texture_mesh" file="obj/cubesat/cubesat_mtl_texture.obj" scale="0.30812034 0.30812034 0.30812034" />
+        <texture name="deepspace1_mtl_texture" type="2d" file="obj/deepspace1/deepspace1_mtl_texture.png" />
+        <material name="deepspace1_mtl_texture_mat" texture="deepspace1_mtl_texture" specular="0.25" shininess="0.2" />
+        <mesh name="deepspace1_mtl_texture_mesh" file="obj/deepspace1/deepspace1_mtl_texture.obj" scale="0.20338370 0.20338370 0.20338370" />
+    </asset>
+    <worldbody>
+        <camera mode="targetbody" name="cam_to_dockingring" pos="4 4 7" target="chasersat" />
+        <light dir="0 0 -1" directional="true" name="light1" pos="0 -1 6" />
+        <light dir="0 0 -1" directional="true" name="light2" pos="0 1 6" />
+        <body name="chasersat" pos="0 0 0">
+            <freejoint name="chasersat:joint" />
+            <geom name="chasersat" mass="300" pos="0 0 0" size="1.2 1.0 1.0" type="box" rgba="0 0 0 0" />
+            <geom name="chasersat_deepspace1_visual" type="mesh" mesh="deepspace1_mtl_texture_mesh" material="deepspace1_mtl_texture_mat" contype="0" conaffinity="0" density="0" group="1" euler="0 0 1.57079632679" />
+            <site name="chasersat" pos="0 0 0" euler="0 0 0" size="0.01 0.01 0.01" type="box" />
+            <site name="force_torque_site" pos="0 0 0" type="sphere" size="0.01" />
+            <camera name="camera" mode="fixed" pos="1.2 0 0" euler="0 -1.5708 0" fovy="90" />
+        </body>
+        <body name="targetsat" pos="3 0 0" euler="0 0 0">
+            <freejoint name="targetsat:joint" />
+            <geom name="targetsat" mass="120" pos="0 0 0" size="0.8 0.8 0.8" type="box" rgba="0 0 0 0" />
+            <geom name="targetsat_cubesat_baked" type="mesh" mesh="cubesat_mtl_texture_mesh" material="cubesat_mtl_texture_mat" contype="0" conaffinity="0" density="0" group="1" />
+            <site name="targetsat" pos="0 0 0" euler="0 0 0" size="0.01 0.01 0.01" type="box" />
+        </body>
+    </worldbody>
+    <actuator>
+        <general name="x_force" site="force_torque_site" gear="1 0 0 0 0 0" gaintype="affine" gainprm="1" biastype="affine" biasprm="0 0 0" forcelimited="true" forcerange="-5 5" />
+        <general name="y_force" site="force_torque_site" gear="0 1 0 0 0 0" gaintype="affine" gainprm="1" biastype="affine" biasprm="0 0 0" forcelimited="true" forcerange="-5 5" />
+        <general name="z_force" site="force_torque_site" gear="0 0 1 0 0 0" gaintype="affine" gainprm="1" biastype="affine" biasprm="0 0 0" forcelimited="true" forcerange="-5 5" />
+        <general name="x_torque" site="force_torque_site" gear="0 0 0 1 0 0" gaintype="affine" gainprm="1" biastype="affine" biasprm="0 0 0" forcelimited="true" forcerange="-0.3 0.3" />
+        <general name="y_torque" site="force_torque_site" gear="0 0 0 0 1 0" gaintype="affine" gainprm="1" biastype="affine" biasprm="0 0 0" forcelimited="true" forcerange="-0.3 0.3" />
+        <general name="z_torque" site="force_torque_site" gear="0 0 0 0 0 1" gaintype="affine" gainprm="1" biastype="affine" biasprm="0 0 0" forcelimited="true" forcerange="-0.3 0.3" />
+    </actuator>
+</mujoco>

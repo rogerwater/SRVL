@@ -29,7 +29,7 @@ from dm_control.suite.wrappers import action_scale, pixels
 from dm_env import StepType, specs
 
 # Define environment version
-_DEFAULT_TIME_LIMIT = 32
+_DEFAULT_TIME_LIMIT = 64
 _CONTROL_TIMESTEP = 1
 _MAX_STEPS = int(_DEFAULT_TIME_LIMIT / _CONTROL_TIMESTEP)
 
@@ -43,7 +43,7 @@ if not os.path.exists(_XML_PATH):
 class SpaceRobot(base.Task):
     """A SpaceRobot task."""
 
-    def __init__(self, physics, random=None):
+    def __init__(self, physics, random=None, task_mode='auto'):
         # Initialize parent class
         super(SpaceRobot, self).__init__(random=random)
         
@@ -61,12 +61,23 @@ class SpaceRobot(base.Task):
         self.n = 0.00113
 
         self.init_dist = np.linalg.norm(physics.data.body(self._gripper_body_id).xpos.copy() - physics.data.body(self._handle_body_id).xpos.copy())
+        self.task_mode = task_mode
+        self.orbit_switch_dist = 3.0
+        self.orbit_target_radius = 3.0
+        self.orbit_min_radius = 2.5
+        self.orbit_max_radius = 3.5
+        self.orbit_camera_fovy = np.deg2rad(120.0)
+        self.orbit_view_key_angle = np.deg2rad(12.0)
+        self.orbit_max_key_views = 30
+        self.orbit_min_key_view_interval = 2
+        self._reset_task_mode_state()
 
     def initialize_episode(self, physics):
         """ Initialize the environment at the start of each episode. """
 
         # Reset physical simulation
         physics.reset()
+        self._reset_task_mode_state()
 
         # Initialize chasersat position
         self._chasersat_position = [0, 0, 0]
@@ -84,7 +95,7 @@ class SpaceRobot(base.Task):
         # z_pos = self.random.uniform(-4.0, 4.0, size=1)
         
         # self._target_position = [x_pos, y_pos, z_pos]
-        self._target_position = [10, 2, 2]
+        self._target_position = [3, 0, 0]
         
         physics.named.data.qpos['targetsat:joint'][0] = self._target_position[0]
         physics.named.data.qpos['targetsat:joint'][1] = self._target_position[1]
@@ -165,54 +176,182 @@ class SpaceRobot(base.Task):
 
         return obs
 
-    def get_reward(self, physics):
-        # Reward function
-        # Get all necessary physics states
-        
+    def _reset_task_mode_state(self):
+        self._active_task_mode = 'orbit' if self.task_mode == 'orbit' else 'approach'
+        self._orbit_key_view_dirs = []
+        self._steps_since_orbit_key_view = self.orbit_min_key_view_interval
+        self._last_orbit_reward_info = {
+            'active_task_mode': self._active_task_mode,
+            'orbit_reward': 0.0,
+            'radius_reward': 0.0,
+            'visibility_reward': 0.0,
+            'tangential_reward': 0.0,
+            'coverage_reward': 0.0,
+            'radial_penalty': 0.0,
+            'control_penalty': 0.0,
+            'safety_penalty': 0.0,
+            'num_orbit_key_views': 0,
+        }
+
+    @staticmethod
+    def _safe_normalize(vector, eps=1e-8):
+        norm = np.linalg.norm(vector)
+        if norm < eps:
+            return None
+        return vector / norm
+
+    @staticmethod
+    def _scale_unit_interval(value, lower, upper):
+        if upper <= lower:
+            return 0.0
+        return float(np.clip((value - lower) / (upper - lower), 0.0, 1.0))
+
+    def _target_visible(self, physics, camera_pos, target_pos):
+        camera_xmat = physics.data.camera(self._camera_id).xmat.copy().reshape(3, 3)
+        camera_forward = -camera_xmat[:, 2]
+        target_dir = self._safe_normalize(target_pos - camera_pos)
+        if target_dir is None:
+            return False
+        cos_angle = float(np.dot(camera_forward, target_dir))
+        return cos_angle > np.cos(self.orbit_camera_fovy / 2.0)
+
+    def _maybe_switch_task_mode(self, dist_chasersat_targetsat):
+        if self.task_mode == 'auto' and self._active_task_mode == 'approach':
+            if dist_chasersat_targetsat < self.orbit_switch_dist:
+                self._active_task_mode = 'orbit'
+
+    def _approach_reward(self, physics, dist_chasersat_targetsat):
         gripper_pos = physics.data.body(self._gripper_body_id).xpos.copy()
         handle_pos = physics.data.body(self._handle_body_id).xpos.copy()
-        chasersat_pos = physics.data.body(self._chasersat_body_id).xpos.copy()
-        targetsat_pos = physics.data.body(self._targetsat_body_id).xpos.copy()
-        
         chasersat_vel = physics.data.body(self._chasersat_body_id).cvel[3:].copy()
-        chasersat_ang_vel = physics.data.body(self._chasersat_body_id).cvel[:3].copy()
         chasersat_speed = np.linalg.norm(chasersat_vel)
-        
-        gripper_xmat = physics.data.body(self._gripper_body_id).xmat.copy().reshape(3, 3)
-        handle_xmat = physics.data.body(self._handle_body_id).xmat.copy().reshape(3, 3)
-
-        # Calculate key metrics
-        
         dist_gripper_handle = np.linalg.norm(gripper_pos - handle_pos)
-        dist_chasersat_targetsat = np.linalg.norm(chasersat_pos - targetsat_pos)
-        
-        # Reward Design
-        # position_reward = 1.0 * np.exp(-1.0 * dist_chasersat_targetsat)
-        
+
         desired_speed = 0.5 * np.tanh(dist_gripper_handle / 2.0)
         speed_penalty = -4.0 * (chasersat_speed - desired_speed) ** 2
-
         gripper_reaching_reward = 5.0 * np.exp(-5.0 * dist_gripper_handle)
-        
         control_penalty = -3e-4 * np.sum(np.square(physics.data.ctrl.copy()))
 
         reward = speed_penalty + gripper_reaching_reward + control_penalty
+        collision = self._check_collision(physics)
 
-        # Successful capture gets additional reward, adjusted by speed
-        if self._is_grasp_successful(physics):
-            speed_threshold = 0.1  # Speed threshold
-            if chasersat_speed <= speed_threshold:
-                # Low-speed capture gets higher reward
+        if dist_chasersat_targetsat < self.orbit_switch_dist:
+            if chasersat_speed <= 0.1:
                 reward += 50.0
             else:
-                # High-speed capture gets lower reward
                 reward += 25.0
 
-        # Collision penalty
-        if self._check_collision(physics):
+        if collision:
             reward -= 50.0
 
         return reward
+
+    def _orbit_reward(self, physics, dist_chasersat_targetsat):
+        chasersat_pos = physics.data.body(self._chasersat_body_id).xpos.copy()
+        targetsat_pos = physics.data.body(self._targetsat_body_id).xpos.copy()
+        chasersat_vel = physics.data.body(self._chasersat_body_id).cvel[3:].copy()
+        targetsat_vel = physics.data.body(self._targetsat_body_id).cvel[3:].copy()
+        camera_pos = physics.data.camera(self._camera_id).xpos.copy()
+        collision = self._check_collision(physics)
+
+        rel_pos = chasersat_pos - targetsat_pos
+        rel_vel = chasersat_vel - targetsat_vel
+        radial_dir = self._safe_normalize(rel_pos)
+        if radial_dir is None:
+            radial_dir = np.array([1.0, 0.0, 0.0])
+
+        radial_speed = float(np.dot(rel_vel, radial_dir))
+        tangential_vel = rel_vel - radial_speed * radial_dir
+        tangential_speed = float(np.linalg.norm(tangential_vel))
+
+        shell_half_width = max(
+            self.orbit_target_radius - self.orbit_min_radius,
+            self.orbit_max_radius - self.orbit_target_radius,
+        )
+        radius_error = abs(dist_chasersat_targetsat - self.orbit_target_radius)
+        radius_reward = 1.0 - np.clip(radius_error / shell_half_width, 0.0, 1.0)
+        tangential_reward = float(np.clip(tangential_speed / 0.5, 0.0, 1.0))
+        radial_penalty = -float(np.clip(abs(radial_speed) / 0.5, 0.0, 1.0))
+
+        visible = self._target_visible(physics, camera_pos, targetsat_pos)
+        visibility_reward = 1.0 if visible else -1.0
+
+        view_dir = self._safe_normalize(camera_pos - targetsat_pos)
+        coverage_reward = 0.0
+        should_add_key_view = False
+        if view_dir is not None and visible:
+            if self._orbit_key_view_dirs:
+                dots = [np.clip(np.dot(view_dir, key_dir), -1.0, 1.0)
+                        for key_dir in self._orbit_key_view_dirs]
+                min_view_angle = float(np.min(np.arccos(dots)))
+                coverage_reward = self._scale_unit_interval(
+                    min_view_angle, np.deg2rad(5.0), np.deg2rad(25.0))
+            else:
+                min_view_angle = np.inf
+
+            self._steps_since_orbit_key_view += 1
+            should_add_key_view = (
+                len(self._orbit_key_view_dirs) < self.orbit_max_key_views and
+                self._steps_since_orbit_key_view >= self.orbit_min_key_view_interval and
+                (
+                    not self._orbit_key_view_dirs or
+                    min_view_angle >= self.orbit_view_key_angle
+                )
+            )
+            if should_add_key_view:
+                self._orbit_key_view_dirs.append(view_dir.copy())
+                self._steps_since_orbit_key_view = 0
+                coverage_reward += 0.5
+        coverage_reward = float(np.clip(coverage_reward, 0.0, 1.0))
+
+        control_penalty = -float(np.clip(
+            3e-4 * np.sum(np.square(physics.data.ctrl.copy())), 0.0, 1.0))
+        safety_penalty = 0.0
+        if collision:
+            safety_penalty -= 5.0
+        if dist_chasersat_targetsat < self.orbit_min_radius:
+            safety_penalty -= 2.0 * np.clip(
+                (self.orbit_min_radius - dist_chasersat_targetsat) / shell_half_width,
+                0.0, 1.0)
+        if dist_chasersat_targetsat > self.orbit_max_radius:
+            safety_penalty -= 2.0 * np.clip(
+                (dist_chasersat_targetsat - self.orbit_max_radius) / shell_half_width,
+                0.0, 1.0)
+        safety_penalty = float(np.clip(safety_penalty, -5.0, 0.0))
+
+        orbit_reward = (
+            1.0 * radius_reward +
+            1.0 * visibility_reward +
+            1.0 * tangential_reward +
+            1.0 * coverage_reward +
+            1.0 * radial_penalty +
+            control_penalty +
+            safety_penalty
+        )
+
+        self._last_orbit_reward_info = {
+            'active_task_mode': self._active_task_mode,
+            'orbit_reward': float(orbit_reward),
+            'radius_reward': float(radius_reward),
+            'visibility_reward': float(visibility_reward),
+            'tangential_reward': float(tangential_reward),
+            'coverage_reward': float(coverage_reward),
+            'radial_penalty': float(radial_penalty),
+            'control_penalty': float(control_penalty),
+            'safety_penalty': float(safety_penalty),
+            'num_orbit_key_views': len(self._orbit_key_view_dirs),
+        }
+        return orbit_reward
+
+    def get_reward(self, physics):
+        chasersat_pos = physics.data.body(self._chasersat_body_id).xpos.copy()
+        targetsat_pos = physics.data.body(self._targetsat_body_id).xpos.copy()
+        dist_chasersat_targetsat = np.linalg.norm(chasersat_pos - targetsat_pos)
+
+        self._maybe_switch_task_mode(dist_chasersat_targetsat)
+        if self._active_task_mode == 'orbit':
+            return self._orbit_reward(physics, dist_chasersat_targetsat)
+        return self._approach_reward(physics, dist_chasersat_targetsat)
 
     def before_step(self, action, physics):
         action = action
@@ -281,7 +420,7 @@ class SpaceRobot(base.Task):
         pass
 
     def get_termination(self, physics):
-        if self._is_grasp_successful(physics) or self._check_collision(physics):
+        if self._check_collision(physics):
             return 1.0
 
         return None
@@ -301,16 +440,16 @@ class SpaceRobot(base.Task):
 
         return False
 
-    def _is_grasp_successful(self, physics):
+    def _is_approach_successful(self, physics):
         gripper_pos = physics.data.body(self._gripper_body_id).xpos.copy()
         handle_pos = physics.data.body(self._handle_body_id).xpos.copy()
         distance = np.linalg.norm(gripper_pos - handle_pos)
 
-        grasp_threshold = 1.0
+        approach_threshold = 2.0
 
-        if distance <= grasp_threshold:
+        if distance <= approach_threshold:
             print("*****************************************************")
-            print("********** Successful grasp the targetsat! **********")
+            print("********** Successful approach to the targetsat! **********")
             print("*****************************************************")
             return True
 
@@ -321,7 +460,8 @@ class SpaceRobotEnv(control.Environment):
     def __init__(self, xml_path=_XML_PATH, time_limit=_DEFAULT_TIME_LIMIT,
                  control_timestep=_CONTROL_TIMESTEP,
                  n_sub_steps=None,
-                 flat_observation=False):
+                 flat_observation=False,
+                 task_mode='auto'):
         """
         Initialize SpaceRobotEnv environment.
 
@@ -335,7 +475,7 @@ class SpaceRobotEnv(control.Environment):
         """
 
         physics = mujoco.Physics.from_xml_path(xml_path)
-        task = SpaceRobot(physics)
+        task = SpaceRobot(physics, task_mode=task_mode)
 
         super(SpaceRobotEnv, self).__init__(physics=physics, task=task, time_limit=time_limit,
                          control_timestep=control_timestep, n_sub_steps=n_sub_steps,
@@ -510,11 +650,12 @@ class ExtendedTimeStepWrapper(dm_env.Environment):
         return getattr(self._env, name)
     
     
-def make(frame_stack, action_repeat):
+def make(frame_stack, action_repeat, task_mode='auto'):
     env = SpaceRobotEnv(xml_path=_XML_PATH, time_limit=_DEFAULT_TIME_LIMIT,
                          control_timestep=_CONTROL_TIMESTEP,
                          n_sub_steps=None,
-                         flat_observation=False)
+                         flat_observation=False,
+                         task_mode=task_mode)
     pixels_key = 'image_obs'
     env = ActionDTypeWrapper(env, np.float32)
     env = ActionRepeatWrapper(env, action_repeat)
@@ -546,4 +687,3 @@ if __name__ == "__main__":
         print("Reward: ", timestep.reward)
         print(timestep.last())
     env.close()
-

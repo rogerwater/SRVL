@@ -75,8 +75,11 @@ class Workspace:
                              use_tb=self.cfg.use_tb,
                              use_wandb=self.cfg.use_wandb)
         # create envs
-        self.train_env = dmc_spacerobot.make(self.cfg.frame_stack, self.cfg.action_repeat)
-        self.eval_env = dmc_spacerobot.make(self.cfg.frame_stack, self.cfg.action_repeat)
+        task_mode = getattr(self.cfg, 'task_mode', 'auto')
+        self.train_env = dmc_spacerobot.make(
+            self.cfg.frame_stack, self.cfg.action_repeat, task_mode=task_mode)
+        self.eval_env = dmc_spacerobot.make(
+            self.cfg.frame_stack, self.cfg.action_repeat, task_mode=task_mode)
         # create replay buffer
         data_specs = (self.train_env.observation_spec(),
                       self.train_env.action_spec(),

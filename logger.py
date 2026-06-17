@@ -40,6 +40,7 @@ class MetersGroup(object):
         self._meters = defaultdict(AverageMeter)
         self._csv_file = None
         self._csv_writer = None
+        self._fieldnames = None
         self.use_wandb = use_wandb
 
     def log(self, key, value, n=1):
@@ -79,15 +80,38 @@ class MetersGroup(object):
                 self._remove_old_entries(data)
                 should_write_header = False
 
+            self._fieldnames = sorted(data.keys())
             self._csv_file = self._csv_file_name.open('a')
             self._csv_writer = csv.DictWriter(self._csv_file,
-                                              fieldnames=sorted(data.keys()),
+                                              fieldnames=self._fieldnames,
                                               restval=0.0)
             if should_write_header:
                 self._csv_writer.writeheader()
+        elif set(data.keys()) != set(self._fieldnames):
+            self._rewrite_csv_with_new_fields(data)
 
         self._csv_writer.writerow(data)
         self._csv_file.flush()
+
+    def _rewrite_csv_with_new_fields(self, data):
+        new_fieldnames = sorted(set(self._fieldnames) | set(data.keys()))
+        existing_rows = []
+        if self._csv_file is not None:
+            self._csv_file.close()
+        if self._csv_file_name.exists():
+            with self._csv_file_name.open('r') as f:
+                reader = csv.DictReader(f)
+                existing_rows = list(reader)
+        with self._csv_file_name.open('w') as f:
+            writer = csv.DictWriter(f, fieldnames=new_fieldnames, restval=0.0)
+            writer.writeheader()
+            for row in existing_rows:
+                writer.writerow(row)
+        self._fieldnames = new_fieldnames
+        self._csv_file = self._csv_file_name.open('a')
+        self._csv_writer = csv.DictWriter(self._csv_file,
+                                          fieldnames=self._fieldnames,
+                                          restval=0.0)
 
     def _format(self, key, value, ty):
         if ty == 'int':

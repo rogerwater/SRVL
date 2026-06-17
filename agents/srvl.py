@@ -193,7 +193,8 @@ class ResEncoder(nn.Module):
 
 
 class Actor(nn.Module):
-    def __init__(self, repr_dim, action_shape, feature_dim, hidden_dim, use_action_mask=True):
+    def __init__(self, repr_dim, action_shape, feature_dim, hidden_dim,
+                 use_action_mask=True, action_mask_group_sizes=None):
         super().__init__()
 
         self.trunk = nn.Sequential(nn.Linear(repr_dim, feature_dim),
@@ -213,8 +214,18 @@ class Actor(nn.Module):
         # Add action dimension attention mask
         self.use_action_mask = use_action_mask
         if use_action_mask:
-            # Group actions for space robot: thrust(3), torque(3), arm joints(6)
-            self.action_groups = [3, 3, action_shape[0]-6]  # Default assumption: first 6 dims are thrust and torque, remaining are arm joints
+            if action_mask_group_sizes is None:
+                if action_shape[0] > 6:
+                    # Default for the manipulator variant: thrust(3), torque(3), arm joints.
+                    action_mask_group_sizes = [3, 3, action_shape[0] - 6]
+                else:
+                    action_mask_group_sizes = [1] * action_shape[0]
+            self.action_groups = [int(size) for size in action_mask_group_sizes if int(size) > 0]
+            if sum(self.action_groups) != action_shape[0]:
+                raise ValueError(
+                    f'action_mask_group_sizes must sum to action_dim={action_shape[0]}, '
+                    f'got {self.action_groups}'
+                )
             self.action_mask = ActionMasking(
                 feature_dim=feature_dim, 
                 action_dim=action_shape[0],
@@ -315,6 +326,8 @@ class SRVLAgent:
                  stddev_schedule, stddev_clip, expectile, use_tb,
                  lambda_consistency, lambda_q_supervision, 
                  attention_temp=1.0, 
+                 use_action_mask=True,
+                 action_mask_group_sizes=None,
                  use_progressive_weights=True, warmup_steps=10000,
                  encoder_type='temporal_cnn'):
         self.device = device
@@ -340,6 +353,8 @@ class SRVLAgent:
         # Hyperparameters for lambda consistency and Q supervision
         self.lambda_consistency = lambda_consistency
         self.lambda_q_supervision = lambda_q_supervision
+        self.use_action_mask = use_action_mask
+        self.action_mask_group_sizes = action_mask_group_sizes
         
         # New stability parameters
         self.attention_temp = attention_temp
@@ -356,7 +371,8 @@ class SRVLAgent:
             raise ValueError(f"Unknown encoder_type: {encoder_type}. "
                            f"Supported types: ['resnet', 'basic_cnn']")
         self.actor = Actor(self.encoder.repr_dim, action_shape, feature_dim,
-                           hidden_dim, use_action_mask=True).to(device)
+                           hidden_dim, use_action_mask=self.use_action_mask,
+                           action_mask_group_sizes=self.action_mask_group_sizes).to(device)
         # Set attention temperature
         if hasattr(self.actor, 'attention_temp'):
             self.actor.attention_temp = self.attention_temp

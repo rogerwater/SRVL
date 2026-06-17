@@ -7,6 +7,7 @@ defaults:
 # task settings
 frame_stack: 3
 action_repeat: 2
+task_mode: auto
 discount: 0.99
 # train settings
 num_seed_frames: 4000

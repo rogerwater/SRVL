@@ -24,6 +24,8 @@ agent:
   lambda_consistency: 10.0
   lambda_q_supervision: 5.0
   attention_temp: 1.0
+  use_action_mask: true
+  action_mask_group_sizes: null
   use_progressive_weights: true
   warmup_steps: 10000
-  encoder_type: basic_cnn # options: 'resnet', 'basic_cnn'
+  encoder_type: resnet # options: 'resnet', 'basic_cnn'
